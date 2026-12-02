@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Descargar vídeo de Twitter / X</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: flex-start;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #0f1419; color: #e7e9ea; padding: 48px 16px;
+    }
+    .card { width: 100%; max-width: 560px; }
+    h1 { font-size: 1.6rem; margin: 0 0 8px; }
+    p.sub { color: #8b98a5; margin: 0 0 24px; }
+    form { display: flex; gap: 8px; }
+    input {
+      flex: 1; min-width: 0; padding: 12px 14px; border-radius: 999px; border: 1px solid #333c45;
+      background: #16202a; color: inherit; font-size: 1rem; outline: none;
+    }
+    input:focus { border-color: #1d9bf0; }
+    button {
+      padding: 12px 20px; border-radius: 999px; border: 0; background: #1d9bf0; color: #fff;
+      font-weight: 600; font-size: 1rem; cursor: pointer; white-space: nowrap;
+    }
+    button:disabled { opacity: .6; cursor: wait; }
+    .error { color: #f4212e; margin-top: 16px; }
+    .video { margin-top: 24px; background: #16202a; border: 1px solid #2f3336; border-radius: 16px; padding: 16px; }
+    .video video { width: 100%; border-radius: 12px; background: #000; }
+    .options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .options button { padding: 8px 14px; font-size: .9rem; }
+    .options button.alt { background: #2f3336; }
+    .status { color: #8b98a5; font-size: .9rem; margin-top: 8px; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Descargar vídeo de Twitter / X</h1>
+    <p class="sub">Pega el enlace del tweet que contiene el vídeo.</p>
+
+    <form id="form">
+      <input id="url" type="url" placeholder="https://x.com/usuario/status/123..." required />
+      <button id="btn" type="submit">Buscar</button>
+    </form>
+
+    <div id="error" class="error"></div>
+    <div id="result"></div>
+  </div>
+
+  <script>
+    const form = document.getElementById("form");
+    const btn = document.getElementById("btn");
+    const errorEl = document.getElementById("error");
+    const result = document.getElementById("result");
+
+    // Saca el ID de URLs como https://x.com/usuario/status/123 o https://twitter.com/usuario/status/123?s=20
+    function getTweetId(url) {
+      const m = url.match(/(?:twitter\.com|x\.com)\/[^/]+\/status(?:es)?\/(\d+)/i);
+      return m ? m[1] : null;
+    }
+
+    // Pide los datos del tweet a la API pública de FxTwitter (permite peticiones desde el navegador)
+    async function getVideos(id) {
+      const res = await fetch(`https://api.fxtwitter.com/status/${id}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.tweet) throw new Error("No se pudo obtener el tweet. ¿Es público y existe?");
+
+      const t = data.tweet;
+      const media = [...(t.media?.all || []), ...(t.quote?.media?.all || [])];
+      return media
+        .filter((m) => m.type === "video" || m.type === "gif")
+        .map((m) => ({
+          thumbnail: m.thumbnail_url,
+          variants: (m.formats || m.variants || [])
+            .filter((f) => f.container === "mp4" || f.content_type === "video/mp4")
+            .map((f) => ({
+              url: f.url,
+              bitrate: f.bitrate || 0,
+              resolution: (f.url.match(/\/(\d+x\d+)\//) || [])[1] || "",
+            }))
+            .sort((a, b) => b.bitrate - a.bitrate),
+        }))
+        .filter((v) => v.variants.length);
+    }
+
+    // Descarga el vídeo como archivo. Si el navegador no lo permite, lo abre en otra pestaña.
+    async function download(url, name, button, statusEl) {
+      button.disabled = true;
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error();
+        const total = Number(res.headers.get("content-length")) || 0;
+        const reader = res.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          loaded += value.length;
+          statusEl.textContent = total
+            ? `Descargando… ${Math.round((loaded / total) * 100)}%`
+            : `Descargando… ${(loaded / 1048576).toFixed(1)} MB`;
+        }
+        const blobUrl = URL.createObjectURL(new Blob(chunks, { type: "video/mp4" }));
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = name + ".mp4";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+        statusEl.textContent = "Descarga completada.";
+      } catch {
+        window.open(url, "_blank");
+        statusEl.textContent = "Se ha abierto el vídeo en otra pestaña: usa clic derecho → «Guardar vídeo como».";
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errorEl.textContent = "";
+      result.innerHTML = "";
+
+      const id = getTweetId(document.getElementById("url").value.trim());
+      if (!id) {
+        errorEl.textContent = "URL de tweet no válida.";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Buscando…";
+      try {
+        const videos = await getVideos(id);
+        if (!videos.length) throw new Error("Este tweet no tiene vídeo.");
+
+        videos.forEach((v, i) => {
+          const box = document.createElement("div");
+          box.className = "video";
+
+          const video = document.createElement("video");
+          video.controls = true;
+          video.poster = v.thumbnail || "";
+          video.src = v.variants[0].url;
+          box.appendChild(video);
+
+          const opts = document.createElement("div");
+          opts.className = "options";
+          const status = document.createElement("div");
+          status.className = "status";
+
+          v.variants.forEach((variant, j) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            if (j > 0) b.className = "alt";
+            b.textContent = "Descargar " + (variant.resolution || "MP4");
+            const name = `tweet_${id}${videos.length > 1 ? "_" + (i + 1) : ""}_${variant.resolution || j}`;
+            b.onclick = () => download(variant.url, name, b, status);
+            opts.appendChild(b);
+          });
+
+          box.appendChild(opts);
+          box.appendChild(status);
+          result.appendChild(box);
+        });
+      } catch (err) {
+        errorEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Buscar";
+      }
+    });
+  </script>
+</body>
+</html>
