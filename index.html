@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- El CDN de vídeos de Twitter responde "Unauthorized" si recibe un Referer de otra web -->
+  <meta name="referrer" content="no-referrer" />
   <title>Descargar vídeo de Twitter / X</title>
   <style>
     * { box-sizing: border-box; }
@@ -88,7 +90,7 @@
     async function download(url, name, button, statusEl) {
       button.disabled = true;
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, { referrerPolicy: "no-referrer" });
         if (!res.ok) throw new Error();
         const total = Number(res.headers.get("content-length")) || 0;
         const reader = res.body.getReader();
@@ -113,7 +115,7 @@
         setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
         statusEl.textContent = "Descarga completada.";
       } catch {
-        window.open(url, "_blank");
+        window.open(url, "_blank", "noreferrer");
         statusEl.textContent = "Se ha abierto el vídeo en otra pestaña: usa clic derecho → «Guardar vídeo como».";
       } finally {
         button.disabled = false;
@@ -143,6 +145,7 @@
 
           const video = document.createElement("video");
           video.controls = true;
+          video.referrerPolicy = "no-referrer";
           video.poster = v.thumbnail || "";
           video.src = v.variants[0].url;
           box.appendChild(video);
