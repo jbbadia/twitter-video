@@ -33,6 +33,10 @@
     .options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .options button { padding: 8px 14px; font-size: .9rem; }
     .options button.alt { background: #2f3336; }
+    .best { width: 100%; margin-top: 12px; padding: 14px 20px; font-size: 1.05rem; }
+    .others-label { color: #8b98a5; font-size: .85rem; margin-top: 14px; }
+    .auto { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: #8b98a5; font-size: .95rem; cursor: pointer; }
+    .auto input { flex: none; width: 18px; height: 18px; accent-color: #1d9bf0; cursor: pointer; }
     .status { color: #8b98a5; font-size: .9rem; margin-top: 8px; min-height: 1.2em; }
   </style>
 </head>
@@ -45,6 +49,10 @@
       <input id="url" type="url" placeholder="https://x.com/usuario/status/123..." required />
       <button id="btn" type="submit">Buscar</button>
     </form>
+    <label class="auto">
+      <input id="auto" type="checkbox" />
+      Descargar automáticamente en máxima calidad al buscar
+    </label>
 
     <div id="error" class="error"></div>
     <div id="result"></div>
@@ -61,6 +69,13 @@
       const m = url.match(/(?:twitter\.com|x\.com)\/[^/]+\/status(?:es)?\/(\d+)/i);
       return m ? m[1] : null;
     }
+
+    const pixels = (v) => v.resolution.split("x").reduce((a, b) => a * b, 1) || 0;
+
+    // Recordar la casilla de descarga automática
+    const autoEl = document.getElementById("auto");
+    autoEl.checked = localStorage.getItem("autoBest") === "1";
+    autoEl.onchange = () => localStorage.setItem("autoBest", autoEl.checked ? "1" : "0");
 
     // Pide los datos del tweet a la API pública de FxTwitter (permite peticiones desde el navegador)
     async function getVideos(id) {
@@ -81,7 +96,8 @@
               bitrate: f.bitrate || 0,
               resolution: (f.url.match(/\/(\d+x\d+)\//) || [])[1] || "",
             }))
-            .sort((a, b) => b.bitrate - a.bitrate),
+            // Primero la de más resolución; a igual resolución, la de más bitrate
+            .sort((a, b) => pixels(b) - pixels(a) || b.bitrate - a.bitrate),
         }))
         .filter((v) => v.variants.length);
     }
@@ -150,24 +166,42 @@
           video.src = v.variants[0].url;
           box.appendChild(video);
 
-          const opts = document.createElement("div");
-          opts.className = "options";
           const status = document.createElement("div");
           status.className = "status";
+          const fileName = (variant, j) =>
+            `tweet_${id}${videos.length > 1 ? "_" + (i + 1) : ""}_${variant.resolution || j}`;
 
-          v.variants.forEach((variant, j) => {
-            const b = document.createElement("button");
-            b.type = "button";
-            if (j > 0) b.className = "alt";
-            b.textContent = "Descargar " + (variant.resolution || "MP4");
-            const name = `tweet_${id}${videos.length > 1 ? "_" + (i + 1) : ""}_${variant.resolution || j}`;
-            b.onclick = () => download(variant.url, name, b, status);
-            opts.appendChild(b);
-          });
-
-          box.appendChild(opts);
+          // Botón principal: máxima calidad disponible
+          const top = v.variants[0];
+          const best = document.createElement("button");
+          best.type = "button";
+          best.className = "best";
+          best.textContent = "⬇ Descargar en máxima calidad" + (top.resolution ? ` (${top.resolution})` : "");
+          best.onclick = () => download(top.url, fileName(top, 0), best, status);
+          box.appendChild(best);
           box.appendChild(status);
+
+          // Resto de calidades
+          if (v.variants.length > 1) {
+            const label = document.createElement("div");
+            label.className = "others-label";
+            label.textContent = "Otras calidades:";
+            const opts = document.createElement("div");
+            opts.className = "options";
+            v.variants.slice(1).forEach((variant, j) => {
+              const b = document.createElement("button");
+              b.type = "button";
+              b.className = "alt";
+              b.textContent = variant.resolution || "MP4";
+              b.onclick = () => download(variant.url, fileName(variant, j + 1), b, status);
+              opts.appendChild(b);
+            });
+            box.appendChild(label);
+            box.appendChild(opts);
+          }
+
           result.appendChild(box);
+          if (autoEl.checked) best.click();
         });
       } catch (err) {
         errorEl.textContent = err.message;
